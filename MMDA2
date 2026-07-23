@@ -1,0 +1,459 @@
+-- ==========================================
+-- MM2 MOBILE-FRIENDLY SMOOTH GUI (CHAT HEAD)
+-- Credits: 
+-- Lutosys (Silent Aim & KillAll)
+-- EUGENEv2 (ESP Concept)
+-- BaconStorage (Auto Farm Concept)
+-- Custom UI & Logic: Advanced Mobile Panel
+-- ==========================================
+
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local CoreGui = game:GetService("CoreGui")
+local TweenService = game:GetService("TweenService")
+local UserInputService = game:GetService("UserInputService")
+local LocalPlayer = Players.LocalPlayer
+local Camera = workspace.CurrentCamera
+
+-- Variables for Features
+local Toggles = {
+    SilentAim = false,
+    AimAssist = false,
+    ESP = false,
+    AutoCoin = false,
+    AutoGun = false
+}
+
+local currentTarget = nil
+local gunRemote = nil
+local espHighlights = {}
+local walkSpeedValue = 16
+
+-- ==========================================
+-- BACKGROUND LOGIC & OPTIMIZATION
+-- ==========================================
+
+-- 1. Murderer Tracker & Gun Remote Finder
+task.spawn(function()
+    while task.wait(0.5) do
+        local storage = game:GetService("ReplicatedStorage")
+        local remotes = storage:FindFirstChild("Remotes")
+        local extras = remotes and remotes:FindFirstChild("Extras")
+        local remoteData = extras and extras:FindFirstChild("GetPlayerData")
+        
+        if remoteData then
+            pcall(function()
+                local data = remoteData:InvokeServer()
+                if type(data) == "table" then
+                    for i, plr in pairs(data) do
+                        if plr.Role == "Murderer" then
+                            local murd = Players:FindFirstChild(i)
+                            if murd and murd.Character then
+                                currentTarget = murd.Character:FindFirstChild("HumanoidRootPart")
+                            end
+                        end
+                    end
+                end
+            end)
+        end
+        
+        local backpack = LocalPlayer:FindFirstChild("Backpack")
+        local char = LocalPlayer.Character
+        if backpack and backpack:FindFirstChild("Gun") then
+            gunRemote = backpack.Gun:FindFirstChild("Shoot", true)
+        elseif char and char:FindFirstChild("Gun") then
+            gunRemote = char.Gun:FindFirstChild("Shoot", true)
+        else
+            gunRemote = nil
+        end
+    end
+end)
+
+-- 2. Silent Aim (Bullet TP)
+local oldNamecall
+oldNamecall = hookmetamethod(game, "__namecall", function(self, ...)
+    local args = {...}
+    local method = getnamecallmethod()
+    if Toggles.SilentAim and gunRemote and self == gunRemote and method == "FireServer" then
+        if currentTarget then
+            args[1] = currentTarget.CFrame + Vector3.new(0, 3, 0)
+            args[2] = currentTarget.CFrame
+            return oldNamecall(self, unpack(args))
+        end
+    end
+    return oldNamecall(self, ...)
+end)
+
+-- 3. RunService Loop (Aim Assist, Walkspeed, Auto Farm, ESP, Auto Gun)
+RunService.RenderStepped:Connect(function()
+    -- Aim Assist
+    if Toggles.AimAssist and currentTarget then
+        Camera.CFrame = CFrame.new(Camera.CFrame.Position, currentTarget.Position)
+    end
+    
+    -- Custom WalkSpeed
+    if LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("Humanoid") then
+        LocalPlayer.Character.Humanoid.WalkSpeed = walkSpeedValue
+    end
+    
+    -- Auto Grab Gun (Sheriff Dropped Gun)
+    if Toggles.AutoGun and LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart") then
+        local gunDrop = workspace:FindFirstChild("GunDrop")
+        if gunDrop then
+            LocalPlayer.Character.HumanoidRootPart.CFrame = gunDrop.CFrame
+        end
+    end
+end)
+
+-- Auto Farm Coins (Heartbeat loop for physics)
+RunService.Heartbeat:Connect(function()
+    if Toggles.AutoCoin and LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart") then
+        local normalWorkspace = workspace:FindFirstChild("Normal")
+        if normalWorkspace then
+            local coinContainer = normalWorkspace:FindFirstChild("CoinContainer")
+            if coinContainer then
+                for _, coin in pairs(coinContainer:GetChildren()) do
+                    if coin.Name == "Coin_Server" and coin.Transparency == 0 then
+                        LocalPlayer.Character.HumanoidRootPart.CFrame = coin.CFrame
+                        break -- Isa-isa lang para di mag-crash
+                    end
+                end
+            end
+        end
+    end
+end)
+
+-- Kill All Function
+local function killAll()
+    local char = LocalPlayer.Character
+    if not char then return end
+    local knife = char:FindFirstChild("Knife")
+    if not knife then return end
+    local events = knife:FindFirstChild("Events")
+    local HandleTouched = events and events:FindFirstChild("HandleTouched")
+    if not HandleTouched then return end
+    
+    for _, v in pairs(Players:GetPlayers()) do
+        if v ~= LocalPlayer and v.Character then   
+            local primary = v.Character:FindFirstChild("HumanoidRootPart")
+            if primary then
+                HandleTouched:FireServer(primary)
+            end
+        end
+    end
+end
+
+-- Role ESP
+local function getRoleColor(player)
+    local hasKnife, hasGun = false, false
+    local function checkItems(parent)
+        if not parent then return end
+        for _, tool in ipairs(parent:GetChildren()) do
+            local name = tool.Name:lower()
+            if name:find("knife") or name:find("murderer") then hasKnife = true end
+            if name:find("gun") or name:find("revolver") then hasGun = true end
+        end
+    end
+    checkItems(player:FindFirstChild("Backpack"))
+    checkItems(player.Character)
+
+    if hasKnife then return Color3.fromRGB(255, 50, 50) end
+    if hasGun then return Color3.fromRGB(50, 100, 255) end
+    return Color3.fromRGB(50, 255, 50)
+end
+
+RunService.Heartbeat:Connect(function()
+    for _, player in ipairs(Players:GetPlayers()) do
+        if player ~= LocalPlayer and player.Character then
+            if Toggles.ESP then
+                local color = getRoleColor(player)
+                if not espHighlights[player] then
+                    local hl = Instance.new("Highlight")
+                    hl.FillColor = color
+                    hl.OutlineColor = color
+                    hl.FillTransparency = 0.6
+                    hl.OutlineTransparency = 0.1
+                    hl.Parent = player.Character
+                    espHighlights[player] = hl
+                else
+                    espHighlights[player].FillColor = color
+                    espHighlights[player].OutlineColor = color
+                    espHighlights[player].Parent = player.Character
+                end
+            elseif espHighlights[player] then
+                espHighlights[player]:Destroy()
+                espHighlights[player] = nil
+            end
+        end
+    end
+end)
+
+-- ==========================================
+-- SMOOTH GUI CREATION (CHAT HEAD + MAIN)
+-- ==========================================
+
+if CoreGui:FindFirstChild("MM2_ProPanel") then
+    CoreGui.MM2_ProPanel:Destroy()
+end
+
+local ScreenGui = Instance.new("ScreenGui")
+ScreenGui.Name = "MM2_ProPanel"
+ScreenGui.Parent = CoreGui
+
+-- Chat Head (Floating Icon)
+local ChatHead = Instance.new("TextButton")
+ChatHead.Name = "ChatHead"
+ChatHead.Parent = ScreenGui
+ChatHead.BackgroundColor3 = Color3.fromRGB(30, 30, 30)
+ChatHead.Position = UDim2.new(0, 20, 0.5, -25)
+ChatHead.Size = UDim2.new(0, 50, 0, 50)
+ChatHead.Font = Enum.Font.GothamBold
+ChatHead.Text = "MM2"
+ChatHead.TextColor3 = Color3.fromRGB(255, 50, 50)
+ChatHead.TextSize = 16
+ChatHead.Visible = false
+ChatHead.AutoButtonColor = false
+
+local ChatHeadCorner = Instance.new("UICorner")
+ChatHeadCorner.CornerRadius = UDim.new(1, 0)
+ChatHeadCorner.Parent = ChatHead
+
+local ChatHeadStroke = Instance.new("UIStroke")
+ChatHeadStroke.Color = Color3.fromRGB(255, 50, 50)
+ChatHeadStroke.Thickness = 2
+ChatHeadStroke.Parent = ChatHead
+
+-- Main Panel
+local MainFrame = Instance.new("Frame")
+MainFrame.Name = "MainFrame"
+MainFrame.Parent = ScreenGui
+MainFrame.BackgroundColor3 = Color3.fromRGB(25, 25, 25)
+MainFrame.Position = UDim2.new(0.5, -110, 0.5, -160)
+MainFrame.Size = UDim2.new(0, 220, 0, 320)
+MainFrame.ClipsDescendants = true
+
+local MainCorner = Instance.new("UICorner")
+MainCorner.CornerRadius = UDim.new(0, 8)
+MainCorner.Parent = MainFrame
+
+local TopBar = Instance.new("Frame")
+TopBar.Name = "TopBar"
+TopBar.Parent = MainFrame
+TopBar.BackgroundColor3 = Color3.fromRGB(15, 15, 15)
+TopBar.Size = UDim2.new(1, 0, 0, 35)
+
+local TopCorner = Instance.new("UICorner")
+TopCorner.CornerRadius = UDim.new(0, 8)
+TopCorner.Parent = TopBar
+
+local Title = Instance.new("TextLabel")
+Title.Parent = TopBar
+Title.BackgroundTransparency = 1
+Title.Position = UDim2.new(0, 10, 0, 0)
+Title.Size = UDim2.new(0.7, 0, 1, 0)
+Title.Font = Enum.Font.GothamBold
+Title.Text = "MM2 PRO PANEL"
+Title.TextColor3 = Color3.fromRGB(255, 255, 255)
+Title.TextSize = 14
+Title.TextXAlignment = Enum.TextXAlignment.Left
+
+local MinimizeBtn = Instance.new("TextButton")
+MinimizeBtn.Parent = TopBar
+MinimizeBtn.BackgroundColor3 = Color3.fromRGB(255, 50, 50)
+MinimizeBtn.Position = UDim2.new(1, -30, 0.5, -10)
+MinimizeBtn.Size = UDim2.new(0, 20, 0, 20)
+MinimizeBtn.Font = Enum.Font.GothamBold
+MinimizeBtn.Text = "-"
+MinimizeBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+Instance.new("UICorner", MinimizeBtn).CornerRadius = UDim.new(1, 0)
+
+local ScrollFrame = Instance.new("ScrollingFrame")
+ScrollFrame.Parent = MainFrame
+ScrollFrame.Active = true
+ScrollFrame.BackgroundTransparency = 1
+ScrollFrame.BorderSizePixel = 0
+ScrollFrame.Position = UDim2.new(0, 0, 0, 35)
+ScrollFrame.Size = UDim2.new(1, 0, 1, -35)
+ScrollFrame.ScrollBarThickness = 3
+
+local UIListLayout = Instance.new("UIListLayout")
+UIListLayout.Parent = ScrollFrame
+UIListLayout.SortOrder = Enum.SortOrder.LayoutOrder
+UIListLayout.Padding = UDim.new(0, 8)
+UIListLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
+
+local UIPadding = Instance.new("UIPadding")
+UIPadding.Parent = ScrollFrame
+UIPadding.PaddingTop = UDim.new(0, 10)
+UIPadding.PaddingBottom = UDim.new(0, 10)
+
+-- Auto Resize ScrollFrame
+UIListLayout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
+    ScrollFrame.CanvasSize = UDim2.new(0, 0, 0, UIListLayout.AbsoluteContentSize.Y + 20)
+end)
+
+-- Draggable Logic for MainFrame and ChatHead (Mobile Support)
+local function makeDraggable(gui)
+    local dragging, dragInput, dragStart, startPos
+    gui.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+            dragging = true
+            dragStart = input.Position
+            startPos = gui.Position
+            input.Changed:Connect(function()
+                if input.UserInputState == Enum.UserInputState.End then dragging = false end
+            end)
+        end
+    end)
+    gui.InputChanged:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then dragInput = input end
+    end)
+    UserInputService.InputChanged:Connect(function(input)
+        if input == dragInput and dragging then
+            local delta = input.Position - dragStart
+            gui.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
+        end
+    end)
+end
+makeDraggable(TopBar)
+makeDraggable(ChatHead)
+
+-- Smooth Minimize / Maximize
+MinimizeBtn.MouseButton1Click:Connect(function()
+    TweenService:Create(MainFrame, TweenInfo.new(0.3, Enum.EasingStyle.Back, Enum.EasingDirection.In), {Size = UDim2.new(0, 220, 0, 0)}):Play()
+    task.wait(0.3)
+    MainFrame.Visible = false
+    ChatHead.Visible = true
+    ChatHead.Size = UDim2.new(0, 0, 0, 0)
+    TweenService:Create(ChatHead, TweenInfo.new(0.3, Enum.EasingStyle.Bounce), {Size = UDim2.new(0, 50, 0, 50)}):Play()
+end)
+
+ChatHead.MouseButton1Click:Connect(function()
+    TweenService:Create(ChatHead, TweenInfo.new(0.2, Enum.EasingStyle.Back, Enum.EasingDirection.In), {Size = UDim2.new(0, 0, 0, 0)}):Play()
+    task.wait(0.2)
+    ChatHead.Visible = false
+    MainFrame.Visible = true
+    TweenService:Create(MainFrame, TweenInfo.new(0.3, Enum.EasingStyle.Bounce), {Size = UDim2.new(0, 220, 0, 320)}):Play()
+end)
+
+-- Toggle Builder
+local function createToggle(name, flagKey)
+    local btn = Instance.new("TextButton")
+    btn.Parent = ScrollFrame
+    btn.BackgroundColor3 = Color3.fromRGB(45, 45, 45)
+    btn.Size = UDim2.new(0.9, 0, 0, 35)
+    btn.Font = Enum.Font.GothamSemibold
+    btn.Text = name .. ": OFF"
+    btn.TextColor3 = Color3.fromRGB(200, 200, 200)
+    btn.TextSize = 13
+    btn.AutoButtonColor = false
+    Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 6)
+
+    btn.MouseButton1Click:Connect(function()
+        Toggles[flagKey] = not Toggles[flagKey]
+        if Toggles[flagKey] then
+            btn.Text = name .. ": ON"
+            btn.TextColor3 = Color3.fromRGB(255, 255, 255)
+            TweenService:Create(btn, TweenInfo.new(0.3), {BackgroundColor3 = Color3.fromRGB(40, 160, 60)}):Play()
+        else
+            btn.Text = name .. ": OFF"
+            btn.TextColor3 = Color3.fromRGB(200, 200, 200)
+            TweenService:Create(btn, TweenInfo.new(0.3), {BackgroundColor3 = Color3.fromRGB(45, 45, 45)}):Play()
+        end
+    end)
+end
+
+-- Action Button Builder (For Kill All)
+local function createButton(name, callback)
+    local btn = Instance.new("TextButton")
+    btn.Parent = ScrollFrame
+    btn.BackgroundColor3 = Color3.fromRGB(200, 50, 50)
+    btn.Size = UDim2.new(0.9, 0, 0, 35)
+    btn.Font = Enum.Font.GothamBold
+    btn.Text = name
+    btn.TextColor3 = Color3.fromRGB(255, 255, 255)
+    btn.TextSize = 13
+    Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 6)
+    btn.MouseButton1Click:Connect(callback)
+end
+
+-- Slider Builder (For Walkspeed)
+local function createSlider(name, min, max)
+    local frame = Instance.new("Frame")
+    frame.Parent = ScrollFrame
+    frame.BackgroundColor3 = Color3.fromRGB(35, 35, 35)
+    frame.Size = UDim2.new(0.9, 0, 0, 50)
+    Instance.new("UICorner", frame).CornerRadius = UDim.new(0, 6)
+
+    local label = Instance.new("TextLabel")
+    label.Parent = frame
+    label.BackgroundTransparency = 1
+    label.Size = UDim2.new(1, 0, 0, 20)
+    label.Font = Enum.Font.GothamSemibold
+    label.Text = name .. ": " .. walkSpeedValue
+    label.TextColor3 = Color3.fromRGB(255, 255, 255)
+    label.TextSize = 12
+
+    local sliderBG = Instance.new("Frame")
+    sliderBG.Parent = frame
+    sliderBG.BackgroundColor3 = Color3.fromRGB(20, 20, 20)
+    sliderBG.Position = UDim2.new(0.05, 0, 0, 25)
+    sliderBG.Size = UDim2.new(0.9, 0, 0, 10)
+    Instance.new("UICorner", sliderBG).CornerRadius = UDim.new(1, 0)
+
+    local fill = Instance.new("Frame")
+    fill.Parent = sliderBG
+    fill.BackgroundColor3 = Color3.fromRGB(40, 160, 60)
+    fill.Size = UDim2.new((walkSpeedValue - min)/(max - min), 0, 1, 0)
+    Instance.new("UICorner", fill).CornerRadius = UDim.new(1, 0)
+
+    local sliderBtn = Instance.new("TextButton")
+    sliderBtn.Parent = sliderBG
+    sliderBtn.BackgroundTransparency = 1
+    sliderBtn.Size = UDim2.new(1, 0, 1, 0)
+    sliderBtn.Text = ""
+
+    local dragging = false
+    local function updateSlider(input)
+        local pos = math.clamp((input.Position.X - sliderBG.AbsolutePosition.X) / sliderBG.AbsoluteSize.X, 0, 1)
+        walkSpeedValue = math.floor(min + (max - min) * pos)
+        label.Text = name .. ": " .. walkSpeedValue
+        TweenService:Create(fill, TweenInfo.new(0.1), {Size = UDim2.new(pos, 0, 1, 0)}):Play()
+    end
+
+    sliderBtn.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+            dragging = true
+            updateSlider(input)
+        end
+    end)
+    UserInputService.InputEnded:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then dragging = false end
+    end)
+    UserInputService.InputChanged:Connect(function(input)
+        if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+            updateSlider(input)
+        end
+    end)
+end
+
+-- Insert UI Elements
+createButton("🔪 KILL ALL (Equip Knife)", killAll)
+createToggle("🎯 Silent Aim", "SilentAim")
+createToggle("📸 Aim Assist", "AimAssist")
+createToggle("👁️ Role ESP", "ESP")
+createToggle("💰 Auto Farm Coins", "AutoCoin")
+createToggle("🔫 Auto Grab Gun", "AutoGun")
+createSlider("🏃 WalkSpeed", 16, 100)
+
+-- Credits
+local CreditsTxt = Instance.new("TextLabel")
+CreditsTxt.Parent = ScrollFrame
+CreditsTxt.BackgroundTransparency = 1
+CreditsTxt.Size = UDim2.new(0.9, 0, 0, 60)
+CreditsTxt.Font = Enum.Font.Gotham
+CreditsTxt.Text = "CREDITS:\nLutosys (Aim/KillAll)\nEUGENEv2 (ESP) | BaconStorage (Farm)\nUI by Advanced Mobile Panel"
+CreditsTxt.TextColor3 = Color3.fromRGB(150, 150, 150)
+CreditsTxt.TextSize = 10
+CreditsTxt.TextWrapped = true
+
